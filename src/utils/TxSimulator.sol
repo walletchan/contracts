@@ -114,6 +114,57 @@ contract TxSimulator {
         // Compute ETH delta
         ethDelta = int256(address(this).balance) - int256(ethBefore);
 
+        (tokens, deltas, nftsReceived) = _finishAssets(candidates, snap);
+    }
+
+    struct Deployment {
+        address created;
+        bytes name;
+        bytes symbol;
+        bytes decimals;
+    }
+
+    /// @notice Run init code as the injected sender. Include the predicted
+    /// CREATE address in candidates to catch balances minted by its constructor.
+    function simulateDeployment(uint256 value, bytes memory initCode, address[] calldata candidates)
+        external
+        returns (
+            bool success,
+            int256 ethDelta,
+            address[] memory tokens,
+            int256[] memory deltas,
+            NftReceived[] memory nftsReceived,
+            Deployment memory deployment
+        )
+    {
+        uint256 ethBefore = address(this).balance;
+        PreSnapshot memory snap = _snapshotBefore(candidates);
+        address created;
+        assembly ("memory-safe") {
+            created := create(value, add(initCode, 32), mload(initCode))
+        }
+        success = created != address(0);
+        ethDelta = int256(address(this).balance) - int256(ethBefore);
+        (tokens, deltas, nftsReceived) = _finishAssets(candidates, snap);
+        deployment.created = created;
+        if (success) {
+            // The runtime only exists inside this eth_call. Decode untrusted
+            // metadata independently off-chain so malformed strings cannot revert.
+            deployment.name = _probeMetadata(created, 0x06fdde03);
+            deployment.symbol = _probeMetadata(created, 0x95d89b41);
+            deployment.decimals = _probeMetadata(created, 0x313ce567);
+        }
+    }
+
+    function _probeMetadata(address token, bytes4 selector) internal view returns (bytes memory) {
+        (bool ok, bytes memory data) = token.staticcall{gas: PROBE_GAS_LIMIT}(abi.encodeWithSelector(selector));
+        return ok && data.length <= 256 ? data : bytes("");
+    }
+
+    function _finishAssets(address[] calldata candidates, PreSnapshot memory snap)
+        internal
+        returns (address[] memory tokens, int256[] memory deltas, NftReceived[] memory nftsReceived)
+    {
         // Compute token deltas — only keep non-zero
         int256[] memory rawDeltas;
         uint256[] memory after_;

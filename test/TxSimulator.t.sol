@@ -62,7 +62,52 @@ contract AllowancePuller {
     }
 }
 
+contract ConstructorToken {
+    mapping(address => uint256) public balanceOf;
+    string public constant name = "Constructor Token";
+    string public constant symbol = "CTOR";
+    uint8 public constant decimals = 6;
+
+    constructor() payable {
+        balanceOf[msg.sender] = 123_450_000;
+    }
+}
+
 contract TxSimulatorTest is Test {
+    function testDeploymentSnapshotsConstructorMint() public {
+        TxSimulator simulator = new TxSimulator();
+        vm.deal(address(simulator), 1 ether);
+        address[] memory candidates = new address[](1);
+        candidates[0] = vm.computeCreateAddress(address(simulator), vm.getNonce(address(simulator)));
+        (
+            bool success,
+            int256 ethDelta,
+            address[] memory tokens,
+            int256[] memory deltas,
+            ,
+            TxSimulator.Deployment memory deployment
+        ) = simulator.simulateDeployment(1 ether, type(ConstructorToken).creationCode, candidates);
+        assertTrue(success);
+        assertEq(ethDelta, -1 ether);
+        assertEq(deployment.created, candidates[0]);
+        assertEq(tokens, candidates);
+        assertEq(deltas[0], 123_450_000);
+        assertEq(abi.decode(deployment.name, (string)), "Constructor Token");
+        assertEq(abi.decode(deployment.symbol, (string)), "CTOR");
+        assertEq(abi.decode(deployment.decimals, (uint8)), 6);
+    }
+
+    function testDeploymentRevertRollsBackValue() public {
+        TxSimulator simulator = new TxSimulator();
+        vm.deal(address(simulator), 1 ether);
+        (bool success, int256 ethDelta, address[] memory tokens,,, TxSimulator.Deployment memory deployment) =
+            simulator.simulateDeployment(1 ether, hex"60006000fd", new address[](0));
+        assertFalse(success);
+        assertEq(ethDelta, 0);
+        assertEq(tokens.length, 0);
+        assertEq(deployment.created, address(0));
+    }
+
     function testNativeDeltaSurvivesGasBurningBalanceProbe() public {
         TxSimulator simulator = new TxSimulator();
         GasBurningBalanceProbeTarget target = new GasBurningBalanceProbeTarget();
